@@ -1,0 +1,42 @@
+[workspace]
+authors = ["Haven Madray <sgpublic2002@gmail.com>"]
+channels = ["conda-forge"]
+name = "nlp-practice"
+platforms = ["linux-64"]
+version = "0.1.0"
+
+[tasks]
+
+[tasks.train]
+cmd = ["python3", "-m", "bytesafe.Trainer"]
+
+[tasks.infer]
+cmd = ["python3", "-m", "bytesafe_infer.Infer"]
+
+[dependencies]
+python = ">=3.12,<3.13"
+pixi-pycharm = ">=0.0.10,<0.1"
+ty = ">=0.0.29,<0.0.30"
+ruff = ">=0.15.10,<0.16"
+
+[pypi-dependencies]
+transformers = ">=5.5.3, <6"
+
+[feature.cuda.system-requirements]
+cuda = "13.0"
+
+[feature.cuda.dependencies]
+cuda-toolkit = ">=13.0,<13.1"
+cudnn = ">=9,<10"
+
+[feature.cuda.pypi-dependencies]
+torch = { version = ">=2.11.0, <2.12", index = "https://download.pytorch.org/whl/cu130" }
+torchvision = { version = ">=0.26.0, <0.27", index = "https://download.pytorch.org/whl/cu130" }
+
+[feature.cpu.pypi-dependencies]
+torch = { version = ">=2.11.0, <2.12", index = "https://download.pytorch.org/whl/cpu" }
+torchvision = { version = ">=0.26.0, <0.27", index = "https://download.pytorch.org/whl/cpu" }
+
+[environments]
+cpu = { features = ["cpu"] }
+default = { features = ["cuda"] }
