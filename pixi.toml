@@ -8,7 +8,10 @@ version = "0.1.0"
 [tasks]
 
 [tasks.train]
-cmd = ["python3", "-m", "bytesafe.Trainer"]
+cmd = ["python3", "-m", "bytesafe_train.Trainer"]
+
+[tasks.val]
+cmd = ["python3", "-m", "bytesafe_train.Trainer", "--validate"]
 
 [tasks.infer]
 cmd = ["python3", "-m", "bytesafe_infer.Infer"]

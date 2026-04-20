@@ -9,7 +9,7 @@ from torch.ao.quantization import quantize_dynamic
 from transformers import T5EncoderModel
 
 
-class ByteSave(nn.Module):
+class ByteSafe(nn.Module):
     PRETRAINED_MODEL_NAME = "google/byt5-small"
     PAD_TOKEN_ID = 0
     NUM_LABELS = 2
@@ -46,7 +46,7 @@ class ByteSave(nn.Module):
             "logits": logits,
         }
 
-    def train(self, mode: bool = True) -> "ByteSave":
+    def train(self, mode: bool = True) -> "ByteSafe":
         super().train(mode)
         if self._encoder_frozen:
             self.encoder.eval()
@@ -85,7 +85,7 @@ class ByteSave(nn.Module):
             cls,
             model_path: str | Path,
             device: Optional[torch.device | str] = None,
-    ) -> "ByteSave":
+    ) -> "ByteSafe":
         return cls(model_path=model_path, device=device)
 
     @classmethod
@@ -93,7 +93,7 @@ class ByteSave(nn.Module):
             cls,
             model_path: str | Path,
             quantize_encoder_int8: bool = True,
-    ) -> "ByteSave":
+    ) -> "ByteSafe":
         model = cls(model_path=model_path, device="cpu")
         if quantize_encoder_int8:
             model.quantize_encoder_int8()

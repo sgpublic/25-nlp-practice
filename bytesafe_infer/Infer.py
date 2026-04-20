@@ -8,7 +8,7 @@ import torch
 from torch.utils.data import DataLoader
 
 from bytesafe import TEST_DATASET
-from bytesafe.ByteSafe import ByteSave
+from bytesafe.ByteSafe import ByteSafe
 from bytesafe_infer.TestDataset import TestDataset
 
 
@@ -69,8 +69,8 @@ def parse_args():
     return parser.parse_args()
 
 
-def load_model(args, device: torch.device) -> ByteSave:
-    model = ByteSave.load(args.model_path, device=device)
+def load_model(args, device: torch.device) -> ByteSafe:
+    model = ByteSafe.load(args.model_path, device=device)
     if args.quantize_encoder_int8:
         model.quantize_encoder_int8()
     model.eval()
@@ -81,7 +81,7 @@ def _collate_fn(batch: list[Tuple[str, str]]):
     ids = [x[0] for x in batch]
     texts = [x[1] for x in batch]
 
-    batch_data = ByteSave.batchify(texts)
+    batch_data = ByteSafe.batchify(texts)
 
     return ids, batch_data
 
@@ -118,7 +118,7 @@ def main():
 
     # ===== inference =====
     if args.text is not None:
-        batch = ByteSave.batchify([args.text])
+        batch = ByteSafe.batchify([args.text])
         batch = {k: v.to(device) for k, v in batch.items()}
 
         with torch.no_grad():
