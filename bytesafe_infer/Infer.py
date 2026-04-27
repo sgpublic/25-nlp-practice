@@ -30,7 +30,7 @@ def parse_args():
     parser.add_argument(
         "--batch_size",
         type=int,
-        default=env_default("BATCH_SIZE", 32, int),
+        default=env_default("BATCH_SIZE", 200, int),
     )
     parser.add_argument(
         "--device",
