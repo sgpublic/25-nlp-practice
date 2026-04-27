@@ -63,6 +63,7 @@ class ByteSafe(nn.Module):
         model_path.parent.mkdir(parents=True, exist_ok=True)
         torch.save(
             {
+                "encoder": self.encoder.state_dict(),
                 "classifier": self.classifier.state_dict(),
                 "pretrained_model_name": self.PRETRAINED_MODEL_NAME,
                 "num_labels": self.NUM_LABELS,
@@ -119,6 +120,8 @@ class ByteSafe(nn.Module):
             return
 
         checkpoint = torch.load(model_path, map_location="cpu")
+        if "encoder" in checkpoint:
+            self.encoder.load_state_dict(checkpoint["encoder"])
         self.classifier.load_state_dict(checkpoint["classifier"])
 
     def _encode(self, input_ids: torch.Tensor, attention_mask: torch.Tensor):

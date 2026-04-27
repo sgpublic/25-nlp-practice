@@ -26,17 +26,23 @@ def parse_args():
     parser.add_argument(
         "--batch_size",
         type=int,
-        default=env_default("BATCH_SIZE", 25, int),
+        default=env_default("BATCH_SIZE", 50, int),
     )
     parser.add_argument(
         "--lr",
         type=float,
-        default=env_default("LEARNING_RATE", 1e-4, float),
+        default=env_default("LEARNING_RATE", 2e-5, float),
     )
     parser.add_argument(
         "--epochs",
         type=int,
-        default=env_default("EPOCHS", 3, int),
+        default=env_default("EPOCHS", 20, int),
+    )
+    parser.add_argument(
+        "--patience",
+        type=int,
+        default=env_default("PATIENCE", 3, int),
+        help="stop training after this many consecutive epochs without validation F1 improvement",
     )
     parser.add_argument(
         "--device",
@@ -164,7 +170,7 @@ def main():
 
     print(
         f"device={device}, batch_size={args.batch_size}, lr={args.lr}, "
-        f"epochs={args.epochs}, model_path={args.model_path}"
+        f"epochs={args.epochs}, patience={args.patience}, model_path={args.model_path}"
     )
 
     # ===== data =====
@@ -181,7 +187,7 @@ def main():
 
     # ===== model =====
     model = ByteSafe(model_path=args.model_path if args.validate else None).to(device)
-    model.freeze_encoder()
+    # model.freeze_encoder()
 
     if args.validate:
         val_metrics = evaluate(model, val_loader, device)
@@ -195,11 +201,15 @@ def main():
 
     class_weights = build_class_weights(train_loader.dataset, device)
     model.loss_fn = torch.nn.CrossEntropyLoss(weight=class_weights)
-    optimizer = torch.optim.AdamW(model.classifier.parameters(), lr=args.lr)
+    optimizer = torch.optim.AdamW(
+        (param for param in model.parameters() if param.requires_grad),
+        lr=args.lr,
+    )
 
     # ===== training =====
     model.train()
-    best_loss = math.inf
+    best_f1 = -math.inf
+    epochs_without_improvement = 0
     saved = False
 
     for epoch in range(args.epochs):
@@ -269,11 +279,22 @@ def main():
             f"val_pred={val_metrics['prediction_0']}/{val_metrics['prediction_1']}"
         )
 
-        if val_metrics["loss"] < best_loss:
-            best_loss = val_metrics["loss"]
+        if val_metrics["f1"] > best_f1:
+            best_f1 = val_metrics["f1"]
+            epochs_without_improvement = 0
             model.save(args.model_path)
             saved = True
-            print(f"saved model to {args.model_path}")
+            print(f"saved model to {args.model_path}, best_f1={best_f1:.4f}")
+        else:
+            epochs_without_improvement += 1
+            print(
+                f"no val_f1 improvement for {epochs_without_improvement}/"
+                f"{args.patience} epochs, best_f1={best_f1:.4f}"
+            )
+
+            if args.patience > 0 and epochs_without_improvement >= args.patience:
+                print(f"early stopping: val_f1 did not improve for {args.patience} epochs")
+                break
 
     if not saved:
         model.save(args.model_path)
