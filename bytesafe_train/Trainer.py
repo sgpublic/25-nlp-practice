@@ -26,7 +26,7 @@ def parse_args():
     parser.add_argument(
         "--batch_size",
         type=int,
-        default=env_default("BATCH_SIZE", 50, int),
+        default=env_default("BATCH_SIZE", 40, int),
     )
     parser.add_argument(
         "--lr",

@@ -8,6 +8,8 @@ from torch import nn
 from torch.ao.quantization import quantize_dynamic
 from transformers import T5EncoderModel
 
+from bytesafe import ROOT
+
 
 class ByteSafe(nn.Module):
     PRETRAINED_MODEL_NAME = "google/byt5-small"
@@ -115,7 +117,7 @@ class ByteSafe(nn.Module):
         if model_path is None:
             return
 
-        model_path = Path(model_path)
+        model_path = ROOT / str(model_path)
         if not model_path.is_file():
             return
 
