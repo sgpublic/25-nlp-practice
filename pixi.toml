@@ -11,14 +11,14 @@ version = "0.1.0"
 cmd = ["python3", "-m", "bytesafe_train.Trainer"]
 
 [tasks.val]
-cmd = ["python3", "-m", "bytesafe_train.Trainer", "--validate"]
+cmd = ["python3", "-m", "bytesafe_infer.Infer", "--use_train_dataset", "--output_file=./outputs/val.csv"]
 
 [tasks.infer]
 cmd = ["python3", "-m", "bytesafe_infer.Infer"]
 
 [dependencies]
 python = ">=3.12,<3.13"
-pixi-pycharm = ">=0.0.10,<0.1"
+pixi-pycharm = ">=0.0.11,<0.1"
 ty = ">=0.0.29,<0.0.30"
 ruff = ">=0.15.10,<0.16"
 
@@ -44,5 +44,5 @@ torch = { version = "==2.9.0+ppu2.0.0.oe", index = "https://ppu-pypi.local/repos
 
 [environments]
 cpu = { features = ["cpu"] }
-ppu = { features = ["ppu"] }
-default = { features = ["cuda"] }
+cuda = { features = ["cuda"] }
+default = { features = ["ppu"] }

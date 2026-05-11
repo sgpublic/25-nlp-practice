@@ -5,11 +5,13 @@ from pathlib import Path
 from typing import Tuple
 
 import torch
+import torch.nn.functional as F
 from torch.utils.data import DataLoader
 
-from bytesafe import TEST_DATASET
+from bytesafe import TEST_DATASET, TRAIN_DATASET
 from bytesafe.ByteSafe import ByteSafe
 from bytesafe_infer.TestDataset import TestDataset
+from bytesafe_train.Dataset import TrainDataset
 
 
 def env_default(name: str, default, cast):
@@ -65,6 +67,12 @@ def parse_args():
         default=env_bool("QUANTIZE_ENCODER_INT8", False),
         help="use int8 dynamic quantization for CPU inference",
     )
+    parser.add_argument(
+        "--use_train_dataset",
+        action="store_true",
+        default=env_bool("USE_TRAIN_DATASET", False),
+        help="use training dataset instead of test dataset",
+    )
 
     return parser.parse_args()
 
@@ -86,12 +94,22 @@ def _collate_fn(batch: list[Tuple[str, str]]):
     return ids, batch_data
 
 
-def save_sample(output_file: str, rows: list[dict[str, int | str]]) -> None:
+def save_sample(output_file: str, rows: list[dict[str, int | str | float]]) -> None:
     output_path = Path(output_file)
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
-    with open(output_path, "w", encoding="utf-8", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=["id", "label"])
+    with open(output_path, "w", encoding="utf-8-sig", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=["id", "predicted_label", "positive_probability"])
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def save_train_sample(output_file: str, rows: list[dict[str, int | float | str]]) -> None:
+    output_path = Path(output_file)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    with open(output_path, "w", encoding="utf-8-sig", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=["text", "true_label", "predicted_label", "positive_probability"])
         writer.writeheader()
         writer.writerows(rows)
 
@@ -131,20 +149,45 @@ def main():
         print(f"label={label}")
         return
 
-    dataset = TestDataset(
-        file_path=args.input_file,
-        delimiter=",",
-    )
-    loader = DataLoader(
-        dataset=dataset,
-        batch_size=args.batch_size,
-        shuffle=False,
-        collate_fn=_collate_fn,
-    )
+    # Choose dataset based on arguments
+    if args.use_train_dataset:
+        dataset = TrainDataset(
+            file_path=str(TRAIN_DATASET),
+            delimiter="\t",
+            split="val",
+        )
+        # For train dataset, we need a different collate function
+        def train_collate_fn(batch: list[Tuple[str, int]]):
+            texts = [x[0] for x in batch]
+            labels = [x[1] for x in batch]
+            batch_data = ByteSafe.batchify(texts)
+            return texts, labels, batch_data
+        loader = DataLoader(
+            dataset=dataset,
+            batch_size=args.batch_size,
+            shuffle=False,
+            collate_fn=train_collate_fn,
+        )
+    else:
+        dataset = TestDataset(
+            file_path=args.input_file,
+            delimiter=",",
+        )
+        loader = DataLoader(
+            dataset=dataset,
+            batch_size=args.batch_size,
+            shuffle=False,
+            collate_fn=_collate_fn,
+        )
 
     sample_rows = []
 
-    for step, (ids, batch) in enumerate(loader):
+    for step, batch_data in enumerate(loader):
+        if args.use_train_dataset:
+            texts, true_labels, batch = batch_data
+        else:
+            ids, batch = batch_data
+
         batch = {k: v.to(device) for k, v in batch.items()}
 
         with torch.no_grad():
@@ -152,18 +195,38 @@ def main():
                 input_ids=batch["input_ids"],
                 attention_mask=batch["attention_mask"],
             )
-            labels = outputs["logits"].argmax(dim=1).cpu().tolist()
+            logits = outputs["logits"]
+            probabilities = F.softmax(logits, dim=1)
+            positive_probs = probabilities[:, 1].cpu().tolist()
+            predicted_labels = logits.argmax(dim=1).cpu().tolist()
 
-        for row_id, label in zip(ids, labels):
-            sample_rows.append({
-                "id": row_id,
-                "label": label,
-            })
+        if args.use_train_dataset:
+            for text, true_label, pred_label, prob in zip(texts, true_labels, predicted_labels, positive_probs):
+                sample_rows.append({
+                    "text": text,
+                    "true_label": true_label,
+                    "predicted_label": pred_label,
+                    "positive_probability": prob,
+                })
+        else:
+            for row_id, pred_label, prob in zip(ids, predicted_labels, positive_probs):
+                sample_rows.append({
+                    "id": row_id,
+                    "predicted_label": pred_label,
+                    "positive_probability": prob,
+                })
 
         print(f"predicted {min((step + 1) * args.batch_size, len(dataset))}/{len(dataset)}")
 
-    save_sample(args.output_file, sample_rows)
-    print(f"saved sample-format predictions to {args.output_file}")
+    # Sort by positive probability in descending order
+    sample_rows.sort(key=lambda x: x["positive_probability"], reverse=True)
+
+    if args.use_train_dataset:
+        save_train_sample(args.output_file, sample_rows)
+        print(f"saved train-format predictions to {args.output_file}")
+    else:
+        save_sample(args.output_file, sample_rows)
+        print(f"saved sample-format predictions to {args.output_file}")
 
 
 if __name__ == "__main__":

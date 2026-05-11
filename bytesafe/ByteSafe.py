@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Optional
 
 import torch
+from huggingface_hub import snapshot_download
 from torch import nn
 from torch.ao.quantization import quantize_dynamic
 from transformers import T5EncoderModel
@@ -12,7 +13,7 @@ from bytesafe import ROOT
 
 
 class ByteSafe(nn.Module):
-    PRETRAINED_MODEL_NAME = "google/byt5-large"
+    PRETRAINED_MODEL_NAME = "google/byt5-base"
     PAD_TOKEN_ID = 0
     NUM_LABELS = 2
 
@@ -105,6 +106,7 @@ class ByteSafe(nn.Module):
 
     @classmethod
     def _build_encoder(cls) -> T5EncoderModel:
+        snapshot_download(cls.PRETRAINED_MODEL_NAME)
         return T5EncoderModel.from_pretrained(cls.PRETRAINED_MODEL_NAME)
 
     def _build_classifier(self) -> nn.Linear:

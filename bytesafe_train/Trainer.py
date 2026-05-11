@@ -3,6 +3,7 @@ import math
 import os
 
 import torch
+from torch.nn import Module, DataParallel
 
 from bytesafe.ByteSafe import ByteSafe
 from bytesafe_train.Dataset import TrainDataset
@@ -26,7 +27,7 @@ def parse_args():
     parser.add_argument(
         "--batch_size",
         type=int,
-        default=env_default("BATCH_SIZE", 10, int),
+        default=env_default("BATCH_SIZE", 40, int),
     )
     parser.add_argument(
         "--lr",
@@ -86,7 +87,7 @@ def build_class_weights(dataset: TrainDataset, device: torch.device) -> torch.Te
 
 
 def evaluate(
-        model: ByteSafe,
+        model: Module,
         loader,
         device: torch.device,
 ) -> dict[str, float]:
@@ -112,7 +113,7 @@ def evaluate(
                 labels=batch["labels"],
             )
 
-            loss = outputs["loss"]
+            loss = outputs["loss"].mean()
             logits = outputs["logits"]
             predictions = logits.argmax(dim=1)
             labels = batch["labels"]
@@ -135,23 +136,18 @@ def evaluate(
                     (predictions != label) & (labels == label)
                 ).sum().item()
 
-    class_f1_scores = []
-    for counts in confusion.values():
-        precision_denominator = counts["tp"] + counts["fp"]
-        recall_denominator = counts["tp"] + counts["fn"]
-        precision = (
-            counts["tp"] / precision_denominator if precision_denominator else 0.0
-        )
-        recall = counts["tp"] / recall_denominator if recall_denominator else 0.0
-        f1_denominator = precision + recall
-        class_f1_scores.append(
-            2 * precision * recall / f1_denominator if f1_denominator else 0.0
-        )
+    counts = confusion[1]
+    precision_denominator = counts["tp"] + counts["fp"]
+    recall_denominator = counts["tp"] + counts["fn"]
+    precision = counts["tp"] / precision_denominator if precision_denominator else 0.0
+    recall = counts["tp"] / recall_denominator if recall_denominator else 0.0
+    f1_denominator = precision + recall
+    f1 = 2 * precision * recall / f1_denominator if f1_denominator else 0.0
 
     return {
         "loss": val_loss / val_steps if val_steps else math.inf,
         "accuracy": correct / total if total else 0.0,
-        "f1": sum(class_f1_scores) / len(class_f1_scores),
+        "f1": f1,
         "prediction_0": prediction_counts[0],
         "prediction_1": prediction_counts[1],
     }
@@ -187,6 +183,7 @@ def main():
 
     # ===== model =====
     model = ByteSafe(model_path=args.model_path if args.validate else None).to(device)
+    model = DataParallel(model)
     # model.freeze_encoder()
 
     if args.validate:
@@ -232,7 +229,7 @@ def main():
                 labels=batch["labels"],
             )
 
-            loss = outputs["loss"]
+            loss = outputs["loss"].mean()
 
             optimizer.zero_grad()
             loss.backward()
@@ -282,7 +279,7 @@ def main():
         if val_metrics["f1"] > best_f1:
             best_f1 = val_metrics["f1"]
             epochs_without_improvement = 0
-            model.save(args.model_path)
+            model.module.save(args.model_path)
             saved = True
             print(f"saved model to {args.model_path}, best_f1={best_f1:.4f}")
         else:
@@ -297,7 +294,7 @@ def main():
                 break
 
     if not saved:
-        model.save(args.model_path)
+        model.module.save(args.model_path)
         print(f"saved final model to {args.model_path}")
 
 
