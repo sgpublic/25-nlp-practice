@@ -27,22 +27,22 @@ def parse_args():
     parser.add_argument(
         "--batch_size",
         type=int,
-        default=env_default("BATCH_SIZE", 40, int),
+        default=env_default("BATCH_SIZE", 15, int),
     )
     parser.add_argument(
         "--lr",
         type=float,
-        default=env_default("LEARNING_RATE", 2e-5, float),
+        default=env_default("LEARNING_RATE", 1e-5, float),
     )
     parser.add_argument(
         "--epochs",
         type=int,
-        default=env_default("EPOCHS", 20, int),
+        default=env_default("EPOCHS", 50, int),
     )
     parser.add_argument(
         "--patience",
         type=int,
-        default=env_default("PATIENCE", 3, int),
+        default=env_default("PATIENCE", 5, int),
         help="stop training after this many consecutive epochs without validation F1 improvement",
     )
     parser.add_argument(

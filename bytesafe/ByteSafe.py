@@ -13,7 +13,7 @@ from bytesafe import ROOT
 
 
 class ByteSafe(nn.Module):
-    PRETRAINED_MODEL_NAME = "google/byt5-base"
+    PRETRAINED_MODEL_NAME = "google/byt5-small"
     PAD_TOKEN_ID = 0
     NUM_LABELS = 2
 
