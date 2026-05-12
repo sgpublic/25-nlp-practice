@@ -8,13 +8,16 @@ version = "0.1.0"
 [tasks]
 
 [tasks.train]
-cmd = ["python3", "-m", "bytesafe_train.Trainer"]
+cmd = ["python3", "-m", "bytesafe_train.trainer"]
 
 [tasks.val]
-cmd = ["python3", "-m", "bytesafe_infer.Infer", "--use_train_dataset", "--output_file=./outputs/val.csv"]
+cmd = ["python3", "-m", "bytesafe_infer.infer", "--use_train_dataset", "--output_file=./outputs/val.csv", "{args}"]
 
 [tasks.infer]
-cmd = ["python3", "-m", "bytesafe_infer.Infer"]
+cmd = ["python3", "-m", "bytesafe_infer.infer", "{args}"]
+
+[tasks.eval]
+cmd = ["python3", "-m", "utils.eval_threshold"]
 
 [dependencies]
 python = ">=3.12,<3.13"
@@ -25,6 +28,8 @@ ruff = ">=0.15.10,<0.16"
 [pypi-dependencies]
 transformers = ">=5.5.3, <6"
 httpx = { version = ">=0.28.1, <0.29", extras = ["socks"] }
+matplotlib = ">=3.10.9,<4"
+scikit-learn = ">=1.8.0,<2"
 
 [feature.cuda.system-requirements]
 cuda = "12.9"

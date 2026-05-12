@@ -1,3 +1,4 @@
+from pathlib import Path
 import csv
 import math
 import random
@@ -7,7 +8,7 @@ from typing import Tuple
 from torch.utils.data import Dataset, DataLoader
 
 from bytesafe import ROOT, TRAIN_DATASET
-from bytesafe.ByteSafe import ByteSafe
+from bytesafe.byte_safe import ByteSafe
 
 
 SPLIT_SEED = 13145
@@ -72,7 +73,7 @@ def stratified_split(
 class TrainDataset(Dataset):
     def __init__(
             self,
-            file_path: str,
+            file_path: Path,
             delimiter: str = ",",
             split: str = "train",
     ):

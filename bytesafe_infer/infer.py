@@ -9,9 +9,9 @@ import torch.nn.functional as F
 from torch.utils.data import DataLoader
 
 from bytesafe import TEST_DATASET, TRAIN_DATASET
-from bytesafe.ByteSafe import ByteSafe
-from bytesafe_infer.TestDataset import TestDataset
-from bytesafe_train.Dataset import TrainDataset
+from bytesafe.byte_safe import ByteSafe
+from bytesafe_infer.test_dataset import TestDataset
+from bytesafe_train.dataset import TrainDataset
 
 
 def env_default(name: str, default, cast):
@@ -72,6 +72,12 @@ def parse_args():
         action="store_true",
         default=env_bool("USE_TRAIN_DATASET", False),
         help="use training dataset instead of test dataset",
+    )
+    parser.add_argument(
+        "--threshold",
+        type=float,
+        default=env_default("THRESHOLD", 0.5, float),
+        help="threshold for positive class prediction",
     )
 
     return parser.parse_args()
@@ -152,7 +158,7 @@ def main():
     # Choose dataset based on arguments
     if args.use_train_dataset:
         dataset = TrainDataset(
-            file_path=str(TRAIN_DATASET),
+            file_path=TRAIN_DATASET,
             delimiter="\t",
             split="val",
         )
@@ -198,7 +204,7 @@ def main():
             logits = outputs["logits"]
             probabilities = F.softmax(logits, dim=1)
             positive_probs = probabilities[:, 1].cpu().tolist()
-            predicted_labels = logits.argmax(dim=1).cpu().tolist()
+            predicted_labels = [1 if p >= args.threshold else 0 for p in positive_probs]
 
         if args.use_train_dataset:
             for text, true_label, pred_label, prob in zip(texts, true_labels, predicted_labels, positive_probs):

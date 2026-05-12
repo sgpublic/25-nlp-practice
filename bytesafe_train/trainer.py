@@ -5,8 +5,8 @@ import os
 import torch
 from torch.nn import Module, DataParallel
 
-from bytesafe.ByteSafe import ByteSafe
-from bytesafe_train.Dataset import TrainDataset
+from bytesafe.byte_safe import ByteSafe
+from bytesafe_train.dataset import TrainDataset
 
 
 def env_default(name: str, default, cast):
@@ -32,7 +32,7 @@ def parse_args():
     parser.add_argument(
         "--lr",
         type=float,
-        default=env_default("LEARNING_RATE", 1e-5, float),
+        default=env_default("LEARNING_RATE", 1e-4, float),
     )
     parser.add_argument(
         "--epochs",
@@ -72,10 +72,11 @@ def build_class_weights(dataset: TrainDataset, device: torch.device) -> torch.Te
 
     total = sum(counts.values())
     num_classes = len(counts)
-    weights = [
-        total / (num_classes * counts[label]) if counts[label] else 0.0
-        for label in sorted(counts)
-    ]
+    # weights = [
+    #     total / (num_classes * counts[label]) if counts[label] else 0.0
+    #     for label in sorted(counts)
+    # ]
+    weights = [1.0, 2.0]
 
     print(
         "class weight from train split: "
@@ -196,12 +197,17 @@ def main():
         )
         return
 
-    class_weights = build_class_weights(train_loader.dataset, device)
-    model.loss_fn = torch.nn.CrossEntropyLoss(weight=class_weights)
+    class_weights = build_class_weights(train_loader.dataset, device)  # ty:ignore[invalid-argument-type]
+    model.loss_fn = torch.nn.CrossEntropyLoss(
+        weight=class_weights,
+        label_smoothing=0.05,
+    )
+    # model.loss_fn = torch.nn.CrossEntropyLoss()
     optimizer = torch.optim.AdamW(
         (param for param in model.parameters() if param.requires_grad),
         lr=args.lr,
     )
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=args.epochs)
 
     # ===== training =====
     model.train()
@@ -273,8 +279,11 @@ def main():
             f"train_pred_1={epoch_prediction_counts[1]}, "
             f"val_loss={val_metrics['loss']:.4f}, "
             f"val_acc={val_metrics['accuracy']:.4f}, val_f1={val_metrics['f1']:.4f}, "
-            f"val_pred={val_metrics['prediction_0']}/{val_metrics['prediction_1']}"
+            f"val_pred={val_metrics['prediction_0']}/{val_metrics['prediction_1']}, "
+            f"lr={scheduler.get_last_lr()[0]:.2e}"
         )
+
+        scheduler.step()
 
         if val_metrics["f1"] > best_f1:
             best_f1 = val_metrics["f1"]
