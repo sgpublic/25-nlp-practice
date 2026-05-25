@@ -4,6 +4,7 @@ import os
 
 import torch
 from torch.nn import Module, DataParallel
+from transformers import Adafactor, get_constant_schedule_with_warmup
 
 from bytesafe.byte_safe import ByteSafe
 from bytesafe_train.dataset import TrainDataset
@@ -35,6 +36,11 @@ def parse_args():
         default=env_default("LEARNING_RATE", 1e-4, float),
     )
     parser.add_argument(
+        "--warmup_ratio",
+        type=float,
+        default=env_default("WARMUP_RATIO", 0.1, float),
+    )
+    parser.add_argument(
         "--epochs",
         type=int,
         default=env_default("EPOCHS", 50, int),
@@ -44,6 +50,12 @@ def parse_args():
         type=int,
         default=env_default("PATIENCE", 5, int),
         help="stop training after this many consecutive epochs without validation F1 improvement",
+    )
+    parser.add_argument(
+        "--min_delta",
+        type=float,
+        default=env_default("MIN_DELTA", 0.001, float),
+        help="minimum improvement in validation F1 to be considered an improvement",
     )
     parser.add_argument(
         "--device",
@@ -167,6 +179,7 @@ def main():
 
     print(
         f"device={device}, batch_size={args.batch_size}, lr={args.lr}, "
+        f"warmup_ratio={args.warmup_ratio}, min_delta={args.min_delta}, "
         f"epochs={args.epochs}, patience={args.patience}, model_path={args.model_path}"
     )
 
@@ -203,11 +216,15 @@ def main():
         label_smoothing=0.05,
     )
     # model.loss_fn = torch.nn.CrossEntropyLoss()
-    optimizer = torch.optim.AdamW(
+    optimizer = Adafactor(
         (param for param in model.parameters() if param.requires_grad),
         lr=args.lr,
+        scale_parameter=False,
+        relative_step=False,
     )
-    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=args.epochs)
+    total_steps = len(train_loader) * args.epochs
+    warmup_steps = int(total_steps * args.warmup_ratio)
+    scheduler = get_constant_schedule_with_warmup(optimizer, num_warmup_steps=warmup_steps)
 
     # ===== training =====
     model.train()
@@ -285,7 +302,7 @@ def main():
 
         scheduler.step()
 
-        if val_metrics["f1"] > best_f1:
+        if val_metrics["f1"] > best_f1 + args.min_delta:
             best_f1 = val_metrics["f1"]
             epochs_without_improvement = 0
             model.module.save(args.model_path)

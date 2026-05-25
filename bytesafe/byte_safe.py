@@ -23,8 +23,6 @@ class ByteSafe(nn.Module):
             device: Optional[torch.device | str] = None,
     ):
         super().__init__()
-
-        self._encoder_frozen = False
         self.encoder = self._build_encoder()
         self.classifier = self._build_classifier()
 
@@ -51,15 +49,7 @@ class ByteSafe(nn.Module):
 
     def train(self, mode: bool = True) -> "ByteSafe":
         super().train(mode)
-        if self._encoder_frozen:
-            self.encoder.eval()
         return self
-
-    def freeze_encoder(self) -> None:
-        self._encoder_frozen = True
-        self.encoder.eval()
-        for param in self.encoder.parameters():
-            param.requires_grad = False
 
     def save(self, model_path: str | Path) -> None:
         model_path = Path(model_path)
@@ -129,9 +119,6 @@ class ByteSafe(nn.Module):
         self.classifier.load_state_dict(checkpoint["classifier"])
 
     def _encode(self, input_ids: torch.Tensor, attention_mask: torch.Tensor):
-        if not self._encoder_frozen:
-            return self.encoder(input_ids=input_ids, attention_mask=attention_mask)
-
         with torch.no_grad():
             return self.encoder(input_ids=input_ids, attention_mask=attention_mask)
 
