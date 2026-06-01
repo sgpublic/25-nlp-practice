@@ -1,14 +1,16 @@
-from pathlib import Path
+from __future__ import annotations
+
 import csv
 import math
 import random
 from collections import defaultdict
-from typing import Tuple
+from pathlib import Path
+from typing import Any, Tuple
 
-from torch.utils.data import Dataset, DataLoader
+from torch.utils.data import Dataset
+from transformers.tokenization_utils_base import PreTrainedTokenizerBase
 
 from bytesafe import ROOT, TRAIN_DATASET
-from bytesafe.byte_safe import ByteSafe
 
 
 SPLIT_SEED = 13145
@@ -70,56 +72,63 @@ def stratified_split(
     return train_samples, holdout_samples
 
 
-class TrainDataset(Dataset):
+class TrainDataset(Dataset[tuple[str, int]]):
     def __init__(
             self,
-            file_path: Path,
-            delimiter: str = ",",
+            file_path: Path = TRAIN_DATASET,
+            delimiter: str = "	",
             split: str = "train",
     ):
-        self.samples = []
+        samples = []
 
         with open(file_path, "r", encoding="utf-8") as f:
             reader = csv.DictReader(f, delimiter=delimiter)
             for row in reader:
                 text = row["comment"]
                 label = int(row["label"])
-                self.samples.append((text, label))
+                samples.append((text, label))
 
         save_split_seed()
-        train_samples, holdout_samples = stratified_split(self.samples)
+        train_samples, holdout_samples = stratified_split(samples)
         self.samples = train_samples if split == "train" else holdout_samples
 
-    def __len__(self):
+    def __len__(self) -> int:
         return len(self.samples)
 
-    def __getitem__(self, idx):
-        return self.samples[idx]
+    def __getitem__(self, index: int) -> tuple[str, int]:
+        return self.samples[index]
 
-    @classmethod
-    def collate_fn(cls, batch: list[Tuple[str, int]]):
-        texts = [x[0] for x in batch]
-        labels = [x[1] == 1 for x in batch]
 
-        batch_data = ByteSafe.batchify(texts, labels)
+class TokenizedTrainDataset(Dataset[dict[str, Any]]):
+    def __init__(
+            self,
+            dataset: TrainDataset,
+            tokenizer: PreTrainedTokenizerBase,
+            max_length: int = 512,
+    ):
+        self.dataset = dataset
+        self.tokenizer = tokenizer
+        self.max_length = max_length
 
-        return batch_data
+    def __len__(self) -> int:
+        return len(self.dataset)
 
-    @classmethod
-    def loader(
-            cls,
-            batch_size: int = 32,
-            split: str = "train",
-            shuffle: bool = True,
-    ) -> DataLoader:
-        loaded_dataset = TrainDataset(
-            file_path=TRAIN_DATASET,
-            delimiter="\t",
-            split=split,
-        )
-        return DataLoader(
-            loaded_dataset,
-            batch_size=batch_size,
-            shuffle=shuffle,
-            collate_fn=cls.collate_fn,
-        )
+    def __getitem__(self, index: int) -> dict[str, Any]:
+        text, label = self.dataset[index]
+        encoded = self.tokenizer(text, truncation=True, max_length=self.max_length)
+        encoded["labels"] = label
+        return encoded
+
+
+def load_train_val_datasets(
+        tokenizer: PreTrainedTokenizerBase,
+        file_path: Path = TRAIN_DATASET,
+        delimiter: str = "	",
+        max_length: int = 512,
+) -> tuple[TokenizedTrainDataset, TokenizedTrainDataset]:
+    train_dataset = TrainDataset(file_path=file_path, delimiter=delimiter, split="train")
+    val_dataset = TrainDataset(file_path=file_path, delimiter=delimiter, split="val")
+    return (
+        TokenizedTrainDataset(train_dataset, tokenizer, max_length=max_length),
+        TokenizedTrainDataset(val_dataset, tokenizer, max_length=max_length),
+    )

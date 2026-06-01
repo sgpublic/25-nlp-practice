@@ -1,17 +1,18 @@
+from __future__ import annotations
+
 import argparse
 import csv
 import os
 from pathlib import Path
-from typing import Tuple
-
-import torch
-import torch.nn.functional as F
-from torch.utils.data import DataLoader
 
 from bytesafe import TEST_DATASET, TRAIN_DATASET
-from bytesafe.byte_safe import ByteSafe
+from bytesafe.byte_safe import DEFAULT_MODEL_DIR, ByteSafeClassifier
+from utils.logger import get_logger
 from bytesafe_infer.test_dataset import TestDataset
 from bytesafe_train.dataset import TrainDataset
+
+
+logger = get_logger(__name__)
 
 
 def env_default(name: str, default, cast):
@@ -29,43 +30,23 @@ def env_bool(name: str, default: bool) -> bool:
 def parse_args():
     parser = argparse.ArgumentParser()
 
-    parser.add_argument(
-        "--batch_size",
-        type=int,
-        default=env_default("BATCH_SIZE", 200, int),
-    )
-    parser.add_argument(
-        "--device",
-        type=str,
-        default=os.getenv("DEVICE"),
-    )
-    parser.add_argument(
-        "--model_path",
-        type=str,
-        default=os.getenv("MODEL_PATH", "model_save/bytesave.pt"),
-    )
-    parser.add_argument(
-        "--text",
-        type=str,
-        default=os.getenv("TEXT"),
-        help="single text to classify",
-    )
+    parser.add_argument("--batch_size", type=int, default=env_default("BATCH_SIZE", 200, int))
+    parser.add_argument("--device", type=str, default=os.getenv("DEVICE", "auto"))
+    parser.add_argument("--max_length", type=int, default=env_default("MAX_LENGTH", 288, int))
+    parser.add_argument("--model_path", type=str, default=os.getenv("MODEL_PATH", DEFAULT_MODEL_DIR))
+    parser.add_argument("--text", type=str, default=os.getenv("TEXT"), help="single text to classify")
     parser.add_argument(
         "--input_file",
         type=str,
         default=os.getenv("INPUT_FILE", str(TEST_DATASET)),
         help="CSV/TSV file with a comment column",
     )
-    parser.add_argument(
-        "--output_file",
-        type=str,
-        default=os.getenv("OUTPUT_FILE", "outputs/sample.csv"),
-    )
+    parser.add_argument("--output_file", type=str, default=os.getenv("OUTPUT_FILE", "outputs/sample.csv"))
     parser.add_argument(
         "--quantize_encoder_int8",
         action="store_true",
         default=env_bool("QUANTIZE_ENCODER_INT8", False),
-        help="use int8 dynamic quantization for CPU inference",
+        help="deprecated; ignored because inference now uses the Transformers model directly",
     )
     parser.add_argument(
         "--use_train_dataset",
@@ -81,23 +62,6 @@ def parse_args():
     )
 
     return parser.parse_args()
-
-
-def load_model(args, device: torch.device) -> ByteSafe:
-    model = ByteSafe.load(args.model_path, device=device)
-    if args.quantize_encoder_int8:
-        model.quantize_encoder_int8()
-    model.eval()
-    return model
-
-
-def _collate_fn(batch: list[Tuple[str, str]]):
-    ids = [x[0] for x in batch]
-    texts = [x[1] for x in batch]
-
-    batch_data = ByteSafe.batchify(texts)
-
-    return ids, batch_data
 
 
 def save_sample(output_file: str, rows: list[dict[str, int | str | float]]) -> None:
@@ -123,116 +87,65 @@ def save_train_sample(output_file: str, rows: list[dict[str, int | float | str]]
 def main():
     args = parse_args()
 
-    # ===== device =====
-    if args.device is None:
-        device_str = "cuda" if torch.cuda.is_available() else "cpu"
-    else:
-        device_str = args.device
-
-    device = torch.device(device_str)
-
-    print(
-        f"device={device}, batch_size={args.batch_size}, "
-        f"model_path={args.model_path}, input_file={args.input_file}, "
-        f"output_file={args.output_file}, quantize_encoder_int8={args.quantize_encoder_int8}"
+    logger.info(
+        "device=%s, batch_size=%d, max_length=%d, model_path=%s, input_file=%s, output_file=%s, "
+        "quantize_encoder_int8=%s",
+        args.device,
+        args.batch_size,
+        args.max_length,
+        args.model_path,
+        args.input_file,
+        args.output_file,
+        args.quantize_encoder_int8,
     )
 
-    # ===== model =====
-    model = load_model(args, device)
+    classifier = ByteSafeClassifier(
+        model_path=args.model_path,
+        max_length=args.max_length,
+        device=args.device,
+    )
 
-    # ===== inference =====
     if args.text is not None:
-        batch = ByteSafe.batchify([args.text])
-        batch = {k: v.to(device) for k, v in batch.items()}
-
-        with torch.no_grad():
-            outputs = model(
-                input_ids=batch["input_ids"],
-                attention_mask=batch["attention_mask"],
-            )
-            label = outputs["logits"].argmax(dim=1).item()
-
-        print(f"label={label}")
+        result = classifier.invoke(args.text, threshold=args.threshold)
+        logger.info("label=%s, positive_probability=%.6f", result["label"], result["positive_probability"])
         return
-
-    # Choose dataset based on arguments
-    if args.use_train_dataset:
-        dataset = TrainDataset(
-            file_path=TRAIN_DATASET,
-            delimiter="\t",
-            split="val",
-        )
-        # For train dataset, we need a different collate function
-        def train_collate_fn(batch: list[Tuple[str, int]]):
-            texts = [x[0] for x in batch]
-            labels = [x[1] for x in batch]
-            batch_data = ByteSafe.batchify(texts)
-            return texts, labels, batch_data
-        loader = DataLoader(
-            dataset=dataset,
-            batch_size=args.batch_size,
-            shuffle=False,
-            collate_fn=train_collate_fn,
-        )
-    else:
-        dataset = TestDataset(
-            file_path=args.input_file,
-            delimiter=",",
-        )
-        loader = DataLoader(
-            dataset=dataset,
-            batch_size=args.batch_size,
-            shuffle=False,
-            collate_fn=_collate_fn,
-        )
 
     sample_rows = []
 
-    for step, batch_data in enumerate(loader):
-        if args.use_train_dataset:
-            texts, true_labels, batch = batch_data
-        else:
-            ids, batch = batch_data
+    if args.use_train_dataset:
+        dataset = TrainDataset(file_path=TRAIN_DATASET, delimiter="\t", split="val")
+        texts = [text for text, _ in dataset.samples]
+        true_labels = [label for _, label in dataset.samples]
+        positive_probs = classifier.positive_probabilities(texts, batch_size=args.batch_size)
 
-        batch = {k: v.to(device) for k, v in batch.items()}
+        for text, true_label, prob in zip(texts, true_labels, positive_probs, strict=True):
+            sample_rows.append({
+                "text": text,
+                "true_label": true_label,
+                "predicted_label": 1 if prob >= args.threshold else 0,
+                "positive_probability": prob,
+            })
+    else:
+        dataset = TestDataset(file_path=args.input_file, delimiter=",")
+        ids = [row_id for row_id, _ in dataset.samples]
+        texts = [text for _, text in dataset.samples]
+        positive_probs = classifier.positive_probabilities(texts, batch_size=args.batch_size)
 
-        with torch.no_grad():
-            outputs = model(
-                input_ids=batch["input_ids"],
-                attention_mask=batch["attention_mask"],
-            )
-            logits = outputs["logits"]
-            probabilities = F.softmax(logits, dim=1)
-            positive_probs = probabilities[:, 1].cpu().tolist()
-            predicted_labels = [1 if p >= args.threshold else 0 for p in positive_probs]
+        for row_id, prob in zip(ids, positive_probs, strict=True):
+            sample_rows.append({
+                "id": row_id,
+                "predicted_label": 1 if prob >= args.threshold else 0,
+                "positive_probability": prob,
+            })
 
-        if args.use_train_dataset:
-            for text, true_label, pred_label, prob in zip(texts, true_labels, predicted_labels, positive_probs):
-                sample_rows.append({
-                    "text": text,
-                    "true_label": true_label,
-                    "predicted_label": pred_label,
-                    "positive_probability": prob,
-                })
-        else:
-            for row_id, pred_label, prob in zip(ids, predicted_labels, positive_probs):
-                sample_rows.append({
-                    "id": row_id,
-                    "predicted_label": pred_label,
-                    "positive_probability": prob,
-                })
-
-        print(f"predicted {min((step + 1) * args.batch_size, len(dataset))}/{len(dataset)}")
-
-    # Sort by positive probability in descending order
     sample_rows.sort(key=lambda x: x["positive_probability"], reverse=True)
 
     if args.use_train_dataset:
         save_train_sample(args.output_file, sample_rows)
-        print(f"saved train-format predictions to {args.output_file}")
+        logger.info("saved train-format predictions to %s", args.output_file)
     else:
         save_sample(args.output_file, sample_rows)
-        print(f"saved sample-format predictions to {args.output_file}")
+        logger.info("saved sample-format predictions to %s", args.output_file)
 
 
 if __name__ == "__main__":

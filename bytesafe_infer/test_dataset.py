@@ -3,7 +3,7 @@ import csv
 from torch.utils.data import Dataset
 
 
-class TestDataset(Dataset):
+class TestDataset(Dataset[tuple[str, str]]):
     def __init__(self, file_path: str, delimiter: str = ","):
         self.samples = []
 
@@ -14,8 +14,8 @@ class TestDataset(Dataset):
                 text = row["comment"]
                 self.samples.append((row_id, text))
 
-    def __len__(self):
+    def __len__(self) -> int:
         return len(self.samples)
 
-    def __getitem__(self, idx):
-        return self.samples[idx]
+    def __getitem__(self, index: int) -> tuple[str, str]:
+        return self.samples[index]

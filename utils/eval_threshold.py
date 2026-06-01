@@ -4,6 +4,11 @@ import csv
 import matplotlib.pyplot as plt
 from sklearn.metrics import roc_auc_score, roc_curve, f1_score
 
+from utils.logger import get_logger
+
+
+logger = get_logger(__name__)
+
 
 def parse_args():
     parser = argparse.ArgumentParser()
@@ -48,10 +53,10 @@ def main():
     plt.legend()
     plt.savefig(args.output, dpi=150)
 
-    print(f"AUC: {auc:.4f}")
-    print(f"Best threshold: {best_threshold:.3f}")
-    print(f"Best F1 (positive class): {best_f1:.4f}")
-    print(f"Saved ROC curve to {args.output}")
+    logger.info("AUC: %.4f", auc)
+    logger.info("Best threshold: %.3f", best_threshold)
+    logger.info("Best F1 (positive class): %.4f", best_f1)
+    logger.info("Saved ROC curve to %s", args.output)
 
 
 if __name__ == "__main__":

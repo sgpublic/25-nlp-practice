@@ -8,13 +8,23 @@ version = "0.1.0"
 [tasks]
 
 [tasks.train]
-cmd = ["python3", "-m", "bytesafe_train.trainer"]
+cmd = ["python3", "-m", "bytesafe_train.trainer", "{args}"]
+env.EPOCHS = "60"
+env.BATCH_SIZE = "60"
+env.LEARNING_RATE = "1e-4"
+env.OPTIMIZER = "adafactor"
+env.MAX_LENGTH = "288"
+env.WEIGHT_DECAY = "0.01"
+env.PATIENCE = "5"
+env.WARMUP_RATIO = "0.1"
+env.LR_SCHEDULER_TYPE = "linear"
+env.MIN_DELTA = "0.001"
 
 [tasks.val]
-cmd = ["python3", "-m", "bytesafe_infer.infer", "--use_train_dataset", "--output_file=./outputs/val.csv", "{args}"]
+cmd = ["python3", "-m", "bytesafe_infer.infer", "--use_train_dataset", "--output_file=./outputs/val.csv"]
 
 [tasks.infer]
-cmd = ["python3", "-m", "bytesafe_infer.infer", "{args}"]
+cmd = ["python3", "-m", "bytesafe_infer.infer"]
 
 [tasks.eval]
 cmd = ["python3", "-m", "utils.eval_threshold"]
@@ -30,6 +40,10 @@ transformers = ">=5.5.3, <6"
 httpx = { version = ">=0.28.1, <0.29", extras = ["socks"] }
 matplotlib = ">=3.10.9,<4"
 scikit-learn = ">=1.8.0,<2"
+
+numpy = ">=2.0,<3"
+datasets = ">=4.0,<5"
+accelerate = ">=1.0,<2"
 
 [feature.cuda.system-requirements]
 cuda = "12.9"
