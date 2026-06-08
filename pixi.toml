@@ -7,27 +7,73 @@ version = "0.1.0"
 
 [tasks]
 
-[tasks.train]
-cmd = ["python3", "-m", "bytesafe_train.trainer", "{args}"]
-env.EPOCHS = "60"
-env.BATCH_SIZE = "60"
-env.LEARNING_RATE = "1e-4"
-env.OPTIMIZER = "adafactor"
+[tasks.train-DeBERTa-320M]
+cmd = ["python3", "-m", "bytesafe_train.trainer"]
+env.PRETRAINED_MODEL = "IDEA-CCNL/Erlangshen-DeBERTa-v2-320M-Chinese" # 可选: hfl/chinese-roberta-wwm-ext-large, hfl/chinese-roberta-wwm-ext, hfl/chinese-macbert-large, google/byt5-small/base/large, 或本地模型路径
+env.EPOCHS = "10"
+env.BATCH_SIZE = "32"
+env.LEARNING_RATE = "2e-6"
+env.OPTIMIZER = "adamw_torch" # 常用可选: adamw_torch, adamw_hf, adafactor
 env.MAX_LENGTH = "288"
 env.WEIGHT_DECAY = "0.01"
-env.PATIENCE = "5"
+env.PATIENCE = "2"
+env.MIN_DELTA = "0.0005"
 env.WARMUP_RATIO = "0.1"
-env.LR_SCHEDULER_TYPE = "linear"
-env.MIN_DELTA = "0.001"
+env.LR_SCHEDULER_TYPE = "linear" # 可选: constant_with_warmup, linear, cosine, custom
+env.METRIC_LR_RULES = "0.6:2e-6,0.8:1e-6"
+env.LOSS_TYPE = "focal" # 可选: focal, cross_entropy
+env.FOCAL_GAMMA = "1.5"
+env.FOCAL_ALPHA = "auto"
+env.EARLY_STOP_WARMUP_EPOCHS = "0"
 
-[tasks.val]
-cmd = ["python3", "-m", "bytesafe_infer.infer", "--use_train_dataset", "--output_file=./outputs/val.csv"]
+[tasks.train-roberta-large]
+cmd = ["python3", "-m", "bytesafe_train.trainer"]
+env.PRETRAINED_MODEL = "hfl/chinese-roberta-wwm-ext-large" # 可选: hfl/chinese-roberta-wwm-ext-large, hfl/chinese-roberta-wwm-ext, hfl/chinese-macbert-large, google/byt5-small/base/large, 或本地模型路径
+env.EPOCHS = "10"
+env.BATCH_SIZE = "32"
+env.LEARNING_RATE = "5e-6"
+env.OPTIMIZER = "adamw_torch" # 常用可选: adamw_torch, adamw_hf, adafactor
+env.MAX_LENGTH = "288"
+env.WEIGHT_DECAY = "0.01"
+env.PATIENCE = "2"
+env.MIN_DELTA = "0.0005"
+env.WARMUP_RATIO = "0.1"
+env.LR_SCHEDULER_TYPE = "linear" # 可选: constant_with_warmup, linear, cosine, custom
+env.METRIC_LR_RULES = "0.6:2e-6,0.8:1e-6"
+env.LOSS_TYPE = "focal" # 可选: focal, cross_entropy
+env.FOCAL_GAMMA = "1.5"
+env.FOCAL_ALPHA = "auto"
+env.EARLY_STOP_WARMUP_EPOCHS = "0"
+
+[tasks.train-byt5-small]
+cmd = ["python3", "-m", "bytesafe_train.trainer"]
+env.PRETRAINED_MODEL = "google/byt5-small" # 可选: hfl/chinese-roberta-wwm-ext-large, hfl/chinese-roberta-wwm-ext, hfl/chinese-macbert-large, google/byt5-small/base/large, 或本地模型路径
+env.EPOCHS = "50"
+env.BATCH_SIZE = "32"
+env.LEARNING_RATE = "2e-5"
+env.OPTIMIZER = "adafactor" # 常用可选: adamw_torch, adamw_hf, adafactor
+env.MAX_LENGTH = "768"
+env.WEIGHT_DECAY = "0.01"
+env.PATIENCE = "5"
+env.MIN_DELTA = "0.0005"
+env.WARMUP_RATIO = "0.1"
+env.LR_SCHEDULER_TYPE = "constant_with_warmup" # 可选: constant_with_warmup, linear, cosine, custom
+env.METRIC_LR_RULES = "0.75:1e-4,0.82:5e-5,0.87:5e-6,0.91:1e-6"
+env.LOSS_TYPE = "focal" # 可选: focal, cross_entropy
+env.FOCAL_GAMMA = "1.5"
+env.FOCAL_ALPHA = "auto"
+env.EARLY_STOP_WARMUP_EPOCHS = "0"
 
 [tasks.infer]
 cmd = ["python3", "-m", "bytesafe_infer.infer"]
 
-[tasks.eval]
-cmd = ["python3", "-m", "utils.eval_threshold"]
+[tasks.submit]
+cmd = ["python3", "-m", "utils.submit"]
+
+[tasks.threshold]
+cmd = ["python3", "-m", "bytesafe_train.trainer", "--threshold_only"]
+env.MODEL_PATH = "model_save/bytesafe-hf"
+env.MAX_LENGTH = "256"
 
 [dependencies]
 python = ">=3.12,<3.13"

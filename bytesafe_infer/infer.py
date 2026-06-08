@@ -32,7 +32,7 @@ def parse_args():
 
     parser.add_argument("--batch_size", type=int, default=env_default("BATCH_SIZE", 200, int))
     parser.add_argument("--device", type=str, default=os.getenv("DEVICE", "auto"))
-    parser.add_argument("--max_length", type=int, default=env_default("MAX_LENGTH", 288, int))
+    parser.add_argument("--max_length", type=int, default=env_default("MAX_LENGTH", 768, int))
     parser.add_argument("--model_path", type=str, default=os.getenv("MODEL_PATH", DEFAULT_MODEL_DIR))
     parser.add_argument("--text", type=str, default=os.getenv("TEXT"), help="single text to classify")
     parser.add_argument(
@@ -53,12 +53,6 @@ def parse_args():
         action="store_true",
         default=env_bool("USE_TRAIN_DATASET", False),
         help="use training dataset instead of test dataset",
-    )
-    parser.add_argument(
-        "--threshold",
-        type=float,
-        default=env_default("THRESHOLD", 0.5, float),
-        help="threshold for positive class prediction",
     )
 
     return parser.parse_args()
@@ -106,11 +100,9 @@ def main():
     )
 
     if args.text is not None:
-        result = classifier.invoke(args.text, threshold=args.threshold)
+        result = classifier.invoke(args.text)
         logger.info("label=%s, positive_probability=%.6f", result["label"], result["positive_probability"])
         return
-
-    sample_rows = []
 
     if args.use_train_dataset:
         dataset = TrainDataset(file_path=TRAIN_DATASET, delimiter="\t", split="val")
@@ -118,34 +110,57 @@ def main():
         true_labels = [label for _, label in dataset.samples]
         positive_probs = classifier.positive_probabilities(texts, batch_size=args.batch_size)
 
-        for text, true_label, prob in zip(texts, true_labels, positive_probs, strict=True):
-            sample_rows.append({
-                "text": text,
-                "true_label": true_label,
-                "predicted_label": 1 if prob >= args.threshold else 0,
-                "positive_probability": prob,
-            })
+        thresholds = {
+            "default": classifier.default_threshold,
+            "global_f1": classifier.global_f1_threshold,
+            "positive_f1": classifier.positive_f1_threshold,
+        }
+
+        for name, threshold in thresholds.items():
+            sample_rows = []
+            for text, true_label, prob in zip(texts, true_labels, positive_probs, strict=True):
+                sample_rows.append({
+                    "text": text,
+                    "true_label": true_label,
+                    "predicted_label": 1 if prob >= threshold else 0,
+                    "positive_probability": prob,
+                })
+            sample_rows.sort(key=lambda x: x["positive_probability"], reverse=True)
+            output_file = args.output_file.replace(".csv", f"_{name}.csv")
+            save_train_sample(output_file, sample_rows)
+            positive_count = sum(1 for row in sample_rows if row["predicted_label"] == 1)
+            total_count = len(sample_rows)
+            positive_ratio = positive_count / total_count if total_count > 0 else 0
+            logger.info("saved train-format predictions to %s (threshold=%.4f)", output_file, threshold)
+            logger.info("  positive_count=%d, total=%d, ratio=%.4f (%.2f%%)", positive_count, total_count, positive_ratio, positive_ratio * 100)
     else:
         dataset = TestDataset(file_path=args.input_file, delimiter=",")
         ids = [row_id for row_id, _ in dataset.samples]
         texts = [text for _, text in dataset.samples]
         positive_probs = classifier.positive_probabilities(texts, batch_size=args.batch_size)
 
-        for row_id, prob in zip(ids, positive_probs, strict=True):
-            sample_rows.append({
-                "id": row_id,
-                "predicted_label": 1 if prob >= args.threshold else 0,
-                "positive_probability": prob,
-            })
+        thresholds = {
+            "default": classifier.default_threshold,
+            "global_f1": classifier.global_f1_threshold,
+            "positive_f1": classifier.positive_f1_threshold,
+        }
 
-    sample_rows.sort(key=lambda x: x["positive_probability"], reverse=True)
-
-    if args.use_train_dataset:
-        save_train_sample(args.output_file, sample_rows)
-        logger.info("saved train-format predictions to %s", args.output_file)
-    else:
-        save_sample(args.output_file, sample_rows)
-        logger.info("saved sample-format predictions to %s", args.output_file)
+        for name, threshold in thresholds.items():
+            sample_rows = []
+            for row_id, prob in zip(ids, positive_probs, strict=True):
+                sample_rows.append({
+                    "id": row_id,
+                    "predicted_label": 1 if prob >= threshold else 0,
+                    "positive_probability": prob,
+                })
+            sample_rows.sort(key=lambda x: x["positive_probability"], reverse=True)
+            output_file = args.output_file.replace(".csv", f"_{name}.csv")
+            save_sample(output_file, sample_rows)
+            positive_count = sum(1 for row in sample_rows if row["predicted_label"] == 1)
+            total_count = len(sample_rows)
+            positive_ratio = positive_count / total_count if total_count > 0 else 0
+            logger.info("saved sample-format predictions to %s (threshold=%.4f)", output_file, threshold)
+            logger.info("  positive_count=%d, total=%d, ratio=%.4f (%.2f%%)", positive_count, total_count, positive_ratio, positive_ratio * 100)
 
 
 if __name__ == "__main__":

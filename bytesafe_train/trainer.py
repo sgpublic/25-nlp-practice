@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import inspect
+import json
 import os
 from pathlib import Path
 from typing import Any
@@ -9,7 +10,6 @@ from typing import Any
 import numpy as np
 import torch
 import torch.nn.functional as F
-from sklearn.metrics import accuracy_score, f1_score
 from transformers import (
     DataCollatorWithPadding,
     PrinterCallback,
@@ -113,6 +113,12 @@ def parse_args():
         help="only run validation against --model_path",
     )
     parser.add_argument(
+        "--threshold_only",
+        action="store_true",
+        default=env_flag("THRESHOLD_ONLY"),
+        help="only recompute the best positive-F1 threshold on the validation split",
+    )
+    parser.add_argument(
         "--pretrained_model",
         type=str,
         default=os.getenv("PRETRAINED_MODEL", MODEL_NAME),
@@ -127,11 +133,14 @@ class EvaluationLogCallback(TrainerCallback):
         if not metrics:
             return
         logger.info(
-            "[epoch %.0f] eval_loss=%.4f accuracy=%.4f f1=%.4f",
+            "[epoch %.0f] eval_loss=%.4f accuracy=%.4f f1=%.4f threshold=%.4f precision=%.4f recall=%.4f",
             float(state.epoch or 0.0),
             metrics.get("eval_loss", 0.0),
             metrics.get("eval_accuracy", 0.0),
             metrics.get("eval_f1", 0.0),
+            metrics.get("eval_threshold", 0.5),
+            metrics.get("eval_precision", 0.0),
+            metrics.get("eval_recall", 0.0),
         )
 
 
@@ -196,6 +205,7 @@ class SaveBestModelCallback(TrainerCallback):
         self.min_delta = min_delta
         self.early_stop_warmup_epochs = early_stop_warmup_epochs
         self.best_f1 = -1.0
+        self.best_threshold = 0.5
         self.bad_epochs = 0
         self.saved = False
         self.last_metrics: dict[str, float] = {}
@@ -222,13 +232,15 @@ class SaveBestModelCallback(TrainerCallback):
         if f1 > self.best_f1 + self.min_delta:
             previous_best = self.best_f1
             self.best_f1 = f1
+            self.best_threshold = float(metrics.get("eval_threshold", self.best_threshold))
             self.bad_epochs = 0
             self._save(model or kwargs.get("model"), epoch)
             logger.info(
-                "[epoch %.0f] saved best model to %s: f1=%.4f, previous_best=%.4f",
+                "[epoch %.0f] saved best model to %s: f1=%.4f, threshold=%.4f, previous_best=%.4f",
                 epoch,
                 self.output_dir,
                 f1,
+                self.best_threshold,
                 previous_best,
             )
             return
@@ -257,8 +269,9 @@ class SaveBestModelCallback(TrainerCallback):
         unwrapped_model = model.module if hasattr(model, "module") else model
         unwrapped_model.save_pretrained(self.output_dir)
         self.tokenizer.save_pretrained(self.output_dir)
+        write_threshold_file(self.output_dir, self.best_threshold)
         (self.output_dir / "trainer_state.txt").write_text(
-            f"best_f1={self.best_f1:.6f}\nepoch={epoch:.0f}\n",
+            f"best_f1={self.best_f1:.6f}\nbest_threshold={self.best_threshold:.6f}\nepoch={epoch:.0f}\n",
             encoding="utf-8",
         )
         self.saved = True
@@ -407,15 +420,77 @@ def _parse_focal_alpha(focal_alpha: str, label_counts: dict[int, int]) -> torch.
     return alpha
 
 
-def compute_metrics(eval_pred):
-    logits, labels = eval_pred
+def find_best_positive_f1_threshold_from_logits(logits: Any, labels: Any) -> dict[str, float]:
     if isinstance(logits, tuple):
         logits = logits[0]
 
-    predictions = np.argmax(logits, axis=-1)
+    probabilities = torch.softmax(torch.tensor(logits), dim=-1)[:, 1].numpy()
+    labels = np.asarray(labels)
+
+    best_metrics = {
+        "threshold": 0.5,
+        "f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "accuracy": 0.0,
+        "tp": 0.0,
+        "fp": 0.0,
+        "fn": 0.0,
+        "tn": 0.0,
+    }
+
+    for threshold in (i / 1000 for i in range(1001)):
+        predictions = (probabilities >= threshold).astype(int)
+        tp = int(np.sum((predictions == 1) & (labels == 1)))
+        fp = int(np.sum((predictions == 1) & (labels == 0)))
+        fn = int(np.sum((predictions == 0) & (labels == 1)))
+        tn = int(np.sum((predictions == 0) & (labels == 0)))
+
+        precision = tp / (tp + fp) if tp + fp else 0.0
+        recall = tp / (tp + fn) if tp + fn else 0.0
+        denominator = precision + recall
+        f1 = 2 * precision * recall / denominator if denominator else 0.0
+
+        if f1 > best_metrics["f1"]:
+            best_metrics = {
+                "threshold": threshold,
+                "f1": f1,
+                "precision": precision,
+                "recall": recall,
+                "accuracy": (tp + tn) / len(labels) if len(labels) else 0.0,
+                "tp": float(tp),
+                "fp": float(fp),
+                "fn": float(fn),
+                "tn": float(tn),
+            }
+
+    return best_metrics
+
+
+def write_threshold_file(model_path: str | Path, threshold: float) -> None:
+    model_path = Path(model_path)
+    model_path.mkdir(parents=True, exist_ok=True)
+    threshold_data = {
+        "default": 0.5,
+        "global_f1": threshold,
+        "positive_f1": threshold,
+    }
+    (model_path / "threshold.json").write_text(json.dumps(threshold_data, indent=2), encoding="utf-8")
+
+
+def compute_metrics(eval_pred):
+    logits, labels = eval_pred
+    metrics = find_best_positive_f1_threshold_from_logits(logits, labels)
     return {
-        "accuracy": accuracy_score(labels, predictions),
-        "f1": f1_score(labels, predictions, pos_label=1, zero_division=0),
+        "accuracy": metrics["accuracy"],
+        "f1": metrics["f1"],
+        "threshold": metrics["threshold"],
+        "precision": metrics["precision"],
+        "recall": metrics["recall"],
+        "tp": metrics["tp"],
+        "fp": metrics["fp"],
+        "fn": metrics["fn"],
+        "tn": metrics["tn"],
     }
 
 
@@ -424,8 +499,9 @@ def build_trainer(args) -> tuple[Trainer, SaveBestModelCallback]:
     if args.lr_scheduler_type == "custom":
         metric_lr_rules = _parse_metric_lr_rules(args.metric_lr_rules)
 
-    model_source = args.model_path if args.validate else args.pretrained_model
-    tokenizer_source = args.model_path if args.validate else args.pretrained_model
+    use_saved_model = args.validate or args.threshold_only
+    model_source = args.model_path if use_saved_model else args.pretrained_model
+    tokenizer_source = args.model_path if use_saved_model else args.pretrained_model
 
     tokenizer = load_tokenizer(tokenizer_source)
     train_dataset, val_dataset = load_train_val_datasets(tokenizer, max_length=args.max_length)
@@ -441,9 +517,9 @@ def build_trainer(args) -> tuple[Trainer, SaveBestModelCallback]:
     callbacks: list[TrainerCallback] = [EvaluationLogCallback()]
     if metric_lr_rules is not None:
         logger.info("custom lr scheduler rules: %s", metric_lr_rules)
-        if not args.validate:
+        if not args.validate and not args.threshold_only:
             callbacks.append(MetricLrCallback(metric_lr_rules))
-    if not args.validate:
+    if not args.validate and not args.threshold_only:
         callbacks.append(save_best_callback)
 
     training_args = TrainingArguments(**_training_args_kwargs(args))
@@ -481,6 +557,37 @@ def build_trainer(args) -> tuple[Trainer, SaveBestModelCallback]:
     return trainer, save_best_callback
 
 
+def recompute_validation_threshold(trainer: Trainer, model_path: str | Path) -> dict[str, float]:
+    model_path = Path(model_path)
+    logger.info("finding best positive-F1 threshold on validation dataset...")
+
+    predictions = trainer.predict(trainer.eval_dataset)
+    metrics = find_best_positive_f1_threshold_from_logits(predictions.predictions, predictions.label_ids)
+    best_threshold = metrics["threshold"]
+
+    threshold_data = {
+        "default": 0.5,
+        "global_f1": best_threshold,
+        "positive_f1": best_threshold,
+    }
+
+    write_threshold_file(model_path, best_threshold)
+    logger.info(
+        "positive_f1_threshold=%.4f, positive_f1=%.4f, precision=%.4f, recall=%.4f, "
+        "tp=%d, fp=%d, fn=%d, saved to %s",
+        best_threshold,
+        metrics["f1"],
+        metrics["precision"],
+        metrics["recall"],
+        int(metrics["tp"]),
+        int(metrics["fp"]),
+        int(metrics["fn"]),
+        model_path / "threshold.json",
+    )
+
+    return threshold_data
+
+
 def main():
     args = parse_args()
     logger.info(
@@ -509,19 +616,32 @@ def main():
 
     trainer, save_best_callback = build_trainer(args)
 
+    if args.threshold_only:
+        threshold_data = recompute_validation_threshold(trainer, args.model_path)
+        logger.info("threshold_data=%s", threshold_data)
+        return
+
     if args.validate:
         metrics = trainer.evaluate()
         logger.info(
-            "val_loss=%.4f, val_acc=%.4f, val_f1=%.4f",
+            "val_loss=%.4f, val_acc=%.4f, val_f1=%.4f, threshold=%.4f, precision=%.4f, recall=%.4f",
             metrics.get("eval_loss", 0.0),
             metrics.get("eval_accuracy", 0.0),
             metrics.get("eval_f1", 0.0),
+            metrics.get("eval_threshold", 0.5),
+            metrics.get("eval_precision", 0.0),
+            metrics.get("eval_recall", 0.0),
         )
         return
 
     trainer.train()
     if save_best_callback.saved:
-        logger.info("best_val_f1=%.4f, saved Hugging Face model to %s", save_best_callback.best_f1, args.model_path)
+        logger.info(
+            "best_val_positive_f1=%.4f, best_threshold=%.4f, saved Hugging Face model to %s",
+            save_best_callback.best_f1,
+            save_best_callback.best_threshold,
+            args.model_path,
+        )
 
 
 if __name__ == "__main__":

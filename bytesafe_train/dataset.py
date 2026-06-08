@@ -14,7 +14,8 @@ from bytesafe import ROOT, TRAIN_DATASET
 
 
 SPLIT_SEED = 13145
-TRAIN_SIZE = 8000
+TRAIN_RATIO = 0.85
+VAL_RATIO = 0.15
 SEED_FILE = ROOT / "seed.txt"
 
 
@@ -24,52 +25,55 @@ def save_split_seed(seed: int = SPLIT_SEED) -> None:
 
 def stratified_split(
         samples: list[Tuple[str, int]],
-        train_size: int = TRAIN_SIZE,
+        train_ratio: float = TRAIN_RATIO,
+        val_ratio: float = VAL_RATIO,
         seed: int = SPLIT_SEED,
 ) -> tuple[list[Tuple[str, int]], list[Tuple[str, int]]]:
     total = len(samples)
-    train_size = min(train_size, total)
-    holdout_size = total - train_size
-
-    if holdout_size == 0:
-        return samples, []
+    train_size = int(total * train_ratio)
+    if not math.isclose(train_ratio + val_ratio, 1.0):
+        raise ValueError("train_ratio and val_ratio must sum to 1.0")
 
     label_to_indices = defaultdict(list)
     for index, (_, label) in enumerate(samples):
         label_to_indices[label].append(index)
 
     rng = random.Random(seed)
-    label_holdout_counts = {}
-    remainders = []
-    assigned = 0
+    label_train_counts = {}
+    train_remainders = []
 
     for label, indices in label_to_indices.items():
         rng.shuffle(indices)
-        exact_count = len(indices) * holdout_size / total
-        holdout_count = math.floor(exact_count)
-        label_holdout_counts[label] = holdout_count
-        assigned += holdout_count
-        remainders.append((exact_count - holdout_count, label))
+        n = len(indices)
+        exact_train = n * train_ratio
 
-    for _, label in sorted(remainders, reverse=True)[:holdout_size - assigned]:
-        label_holdout_counts[label] += 1
+        train_count = math.floor(exact_train)
 
-    holdout_indices = set()
+        label_train_counts[label] = train_count
+
+        train_remainders.append((exact_train - train_count, label))
+
+    remaining_train = train_size - sum(label_train_counts.values())
+    for _, label in sorted(train_remainders, reverse=True)[:remaining_train]:
+        label_train_counts[label] += 1
+
+    train_indices = set()
+    val_indices = set()
+
     for label, indices in label_to_indices.items():
-        holdout_indices.update(indices[:label_holdout_counts[label]])
+        offset = 0
+        train_count = label_train_counts[label]
 
-    train_samples = [
-        sample for index, sample in enumerate(samples)
-        if index not in holdout_indices
-    ]
-    holdout_samples = [
-        sample for index, sample in enumerate(samples)
-        if index in holdout_indices
-    ]
+        train_indices.update(indices[offset:offset + train_count])
+        offset += train_count
+        val_indices.update(indices[offset:])
+
+    train_samples = [sample for index, sample in enumerate(samples) if index in train_indices]
+    val_samples = [sample for index, sample in enumerate(samples) if index in val_indices]
 
     rng.shuffle(train_samples)
-    rng.shuffle(holdout_samples)
-    return train_samples, holdout_samples
+    rng.shuffle(val_samples)
+    return train_samples, val_samples
 
 
 class TrainDataset(Dataset[tuple[str, int]]):
@@ -89,8 +93,13 @@ class TrainDataset(Dataset[tuple[str, int]]):
                 samples.append((text, label))
 
         save_split_seed()
-        train_samples, holdout_samples = stratified_split(samples)
-        self.samples = train_samples if split == "train" else holdout_samples
+        train_samples, val_samples = stratified_split(samples)
+        if split == "train":
+            self.samples = train_samples
+        elif split == "val":
+            self.samples = val_samples
+        else:
+            raise ValueError(f"Unknown split: {split}")
 
     def __len__(self) -> int:
         return len(self.samples)
