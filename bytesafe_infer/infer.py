@@ -43,6 +43,18 @@ def parse_args():
     )
     parser.add_argument("--output_file", type=str, default=os.getenv("OUTPUT_FILE", "outputs/sample.csv"))
     parser.add_argument(
+        "--threshold",
+        type=float,
+        default=env_default("THRESHOLD", None, float),
+        help="manual positive-class threshold; defaults to saved model thresholds when omitted",
+    )
+    parser.add_argument(
+        "--positive_ratio",
+        type=float,
+        default=env_default("POSITIVE_RATIO", None, float),
+        help="manual positive prediction ratio, e.g. 0.1511 marks the top 15.11%% probabilities positive",
+    )
+    parser.add_argument(
         "--quantize_encoder_int8",
         action="store_true",
         default=env_bool("QUANTIZE_ENCODER_INT8", False),
@@ -55,7 +67,24 @@ def parse_args():
         help="use training dataset instead of test dataset",
     )
 
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.threshold is not None and not 0.0 <= args.threshold <= 1.0:
+        parser.error("--threshold must be between 0.0 and 1.0")
+    if args.positive_ratio is not None and not 0.0 <= args.positive_ratio <= 1.0:
+        parser.error("--positive_ratio must be between 0.0 and 1.0")
+    if args.threshold is not None and args.positive_ratio is not None:
+        parser.error("--threshold and --positive_ratio cannot be used together")
+    if args.text is not None and args.positive_ratio is not None:
+        parser.error("--positive_ratio cannot be used with --text")
+
+    return args
+
+
+def apply_positive_ratio(rows: list[dict[str, int | str | float]], positive_ratio: float) -> None:
+    rows.sort(key=lambda x: x["positive_probability"], reverse=True)
+    positive_count = round(len(rows) * positive_ratio)
+    for index, row in enumerate(rows):
+        row["predicted_label"] = 1 if index < positive_count else 0
 
 
 def save_sample(output_file: str, rows: list[dict[str, int | str | float]]) -> None:
@@ -83,7 +112,7 @@ def main():
 
     logger.info(
         "device=%s, batch_size=%d, max_length=%d, model_path=%s, input_file=%s, output_file=%s, "
-        "quantize_encoder_int8=%s",
+        "quantize_encoder_int8=%s, threshold=%s, positive_ratio=%s",
         args.device,
         args.batch_size,
         args.max_length,
@@ -91,6 +120,8 @@ def main():
         args.input_file,
         args.output_file,
         args.quantize_encoder_int8,
+        args.threshold,
+        args.positive_ratio,
     )
 
     classifier = ByteSafeClassifier(
@@ -100,7 +131,7 @@ def main():
     )
 
     if args.text is not None:
-        result = classifier.invoke(args.text)
+        result = classifier.invoke(args.text, threshold=args.threshold)
         logger.info("label=%s, positive_probability=%.6f", result["label"], result["positive_probability"])
         return
 
@@ -109,6 +140,35 @@ def main():
         texts = [text for text, _ in dataset.samples]
         true_labels = [label for _, label in dataset.samples]
         positive_probs = classifier.positive_probabilities(texts, batch_size=args.batch_size)
+
+        if args.threshold is not None or args.positive_ratio is not None:
+            sample_rows = []
+            for text, true_label, prob in zip(texts, true_labels, positive_probs, strict=True):
+                sample_rows.append({
+                    "text": text,
+                    "true_label": true_label,
+                    "predicted_label": 1 if args.threshold is not None and prob >= args.threshold else 0,
+                    "positive_probability": prob,
+                })
+            if args.positive_ratio is not None:
+                apply_positive_ratio(sample_rows, args.positive_ratio)
+                decision_log = f"positive_ratio={args.positive_ratio:.4f}"
+            else:
+                sample_rows.sort(key=lambda x: x["positive_probability"], reverse=True)
+                decision_log = f"threshold={args.threshold:.4f}"
+            save_train_sample(args.output_file, sample_rows)
+            positive_count = sum(1 for row in sample_rows if row["predicted_label"] == 1)
+            total_count = len(sample_rows)
+            positive_ratio = positive_count / total_count if total_count > 0 else 0
+            logger.info("saved train-format predictions to %s (%s)", args.output_file, decision_log)
+            logger.info(
+                "  positive_count=%d, total=%d, ratio=%.4f (%.2f%%)",
+                positive_count,
+                total_count,
+                positive_ratio,
+                positive_ratio * 100,
+            )
+            return
 
         thresholds = {
             "default": classifier.default_threshold,
@@ -132,12 +192,46 @@ def main():
             total_count = len(sample_rows)
             positive_ratio = positive_count / total_count if total_count > 0 else 0
             logger.info("saved train-format predictions to %s (threshold=%.4f)", output_file, threshold)
-            logger.info("  positive_count=%d, total=%d, ratio=%.4f (%.2f%%)", positive_count, total_count, positive_ratio, positive_ratio * 100)
+            logger.info(
+                "  positive_count=%d, total=%d, ratio=%.4f (%.2f%%)",
+                positive_count,
+                total_count,
+                positive_ratio,
+                positive_ratio * 100,
+            )
     else:
         dataset = TestDataset(file_path=args.input_file, delimiter=",")
         ids = [row_id for row_id, _ in dataset.samples]
         texts = [text for _, text in dataset.samples]
         positive_probs = classifier.positive_probabilities(texts, batch_size=args.batch_size)
+
+        if args.threshold is not None or args.positive_ratio is not None:
+            sample_rows = []
+            for row_id, prob in zip(ids, positive_probs, strict=True):
+                sample_rows.append({
+                    "id": row_id,
+                    "predicted_label": 1 if args.threshold is not None and prob >= args.threshold else 0,
+                    "positive_probability": prob,
+                })
+            if args.positive_ratio is not None:
+                apply_positive_ratio(sample_rows, args.positive_ratio)
+                decision_log = f"positive_ratio={args.positive_ratio:.4f}"
+            else:
+                sample_rows.sort(key=lambda x: x["positive_probability"], reverse=True)
+                decision_log = f"threshold={args.threshold:.4f}"
+            save_sample(args.output_file, sample_rows)
+            positive_count = sum(1 for row in sample_rows if row["predicted_label"] == 1)
+            total_count = len(sample_rows)
+            positive_ratio = positive_count / total_count if total_count > 0 else 0
+            logger.info("saved sample-format predictions to %s (%s)", args.output_file, decision_log)
+            logger.info(
+                "  positive_count=%d, total=%d, ratio=%.4f (%.2f%%)",
+                positive_count,
+                total_count,
+                positive_ratio,
+                positive_ratio * 100,
+            )
+            return
 
         thresholds = {
             "default": classifier.default_threshold,
@@ -160,7 +254,13 @@ def main():
             total_count = len(sample_rows)
             positive_ratio = positive_count / total_count if total_count > 0 else 0
             logger.info("saved sample-format predictions to %s (threshold=%.4f)", output_file, threshold)
-            logger.info("  positive_count=%d, total=%d, ratio=%.4f (%.2f%%)", positive_count, total_count, positive_ratio, positive_ratio * 100)
+            logger.info(
+                "  positive_count=%d, total=%d, ratio=%.4f (%.2f%%)",
+                positive_count,
+                total_count,
+                positive_ratio,
+                positive_ratio * 100,
+            )
 
 
 if __name__ == "__main__":

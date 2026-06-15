@@ -14,8 +14,8 @@ from bytesafe import ROOT, TRAIN_DATASET
 
 
 SPLIT_SEED = 13145
-TRAIN_RATIO = 0.85
-VAL_RATIO = 0.15
+TRAIN_RATIO = 0.90
+VAL_RATIO = 0.10
 SEED_FILE = ROOT / "seed.txt"
 
 

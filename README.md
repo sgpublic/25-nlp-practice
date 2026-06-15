@@ -7,7 +7,7 @@
 运行以下命令执行训练：
 
 ```shell
-pixi run train
+pixi run train-DeBERTa-320M
 ```
 
 训练过程会按验证集 F1 保存最佳 Hugging Face 模型目录，早停与日志风格参考 `../bt-title-byte-ner`，但当前项目只保留一个模型入口。
@@ -15,7 +15,7 @@ pixi run train
 训练参数可通过命令行或环境变量覆盖，例如：
 
 ```shell
-pixi run train -- --batch_size 60 --lr 1e-4 --epochs 60 --max_length 288 --model_path model_save/bytesafe-hf
+pixi run train-DeBERTa-320M -- --batch_size 60 --lr 1e-4 --epochs 60 --max_length 288 --model_path model_save/bytesafe-hf
 ```
 
 验证训练集划分出的验证集并生成 `utils.eval_threshold` 兼容的文件：
@@ -29,6 +29,13 @@ pixi run eval
 
 ```shell
 pixi run infer
+```
+
+也可以手动指定正例判定阈值，或指定预测为正例的比例：
+
+```shell
+pixi run infer -- --threshold 0.6
+pixi run infer -- --positive_ratio 0.1511
 ```
 
 也可以对单条文本推理：
